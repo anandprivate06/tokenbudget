@@ -1,0 +1,22 @@
+name: Pricing update
+description: A price in pricing/*.json is outdated or a model is missing
+labels: [pricing]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Model id
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Official source URL
+    validations:
+      required: true
+  - type: textarea
+    id: prices
+    attributes:
+      label: Prices per 1M tokens (input, output, cached input, cache write) and currency
+    validations:
+      required: true

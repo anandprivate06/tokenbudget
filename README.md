@@ -82,11 +82,14 @@ npx llm-cost-guard report ./llm-costs.json --since 2026-12-01
 1. **Before the call**, the guard estimates the cost: input tokens are estimated from the prompt
    text (about 4 characters per token; see Limitations) and output tokens are taken from
    `max_tokens` / `max_completion_tokens` / `max_output_tokens` / `maxOutputTokens` (or
-   `defaultMaxOutputTokens`, 1024, if the request sets none). For every budget that applies, if
-   `spent in window + estimate > limit`, the budget's action runs.
+   `defaultMaxOutputTokens`, 1024, if the request sets none). The estimate is **reserved**
+   atomically in every windowed budget that applies (an `INCRBYFLOAT`-style increment), and if
+   the new total exceeds a limit the budget's action runs and the reservation is rolled back.
+   Because concurrent calls see each other's reservations, parallel requests cannot all pass
+   against the same remaining allowance.
 2. **After the call**, it reads the real token usage from the response (or the stream's final
-   usage), computes the cost from the pricing table, stores a record, adds the cost to each
-   budget's window counter, and fires `onCost` and, when a threshold is crossed, `onBudgetWarning`.
+   usage), computes the cost from the pricing table, stores a record, replaces the reservation
+   with the actual cost in each budget's window counter (a failed call releases it), and fires `onCost` and, when a threshold is crossed, `onBudgetWarning`.
 
 ### Budgets
 
@@ -111,8 +114,10 @@ interface Budget {
   blocked. The record keeps `requestedModel`.
 - `warn`: fires `onBudgetWarning` with `phase: "pre"` and lets the call through.
 - `user` / `feature` budgets apply only when the call has a `userId` / `feature`.
-- Unpriced models have an estimate of 0, so they are only blocked once the window is already
-  over its limit.
+- **Unpriced models fail closed**: while a `block` or `downgrade` budget applies, a model with no
+  price is downgraded to a priced model if one is configured, and otherwise blocked
+  (`BudgetExceededError` with `reason: "unpriced_model"`). Set `unpricedModel: "allow"` to send
+  such calls with an estimated cost of 0 instead. With only `warn` budgets, they are allowed.
 
 ### Attributing calls
 
@@ -138,9 +143,20 @@ Token accounting: OpenAI cached prompt tokens are priced as `cache_read`; Anthro
 `cache_read_input_tokens` and 5-minute / 1-hour cache writes are priced separately; Gemini
 `cachedContentTokenCount` is priced as `cache_read` and thinking tokens as output.
 
-Other providers: call `guard.check({ model, inputTokens, maxOutputTokens })` before and
-`guard.track({ provider, model, usage })` after, or write an `Endpoint` adapter and use
-`guard.wrap(client, [endpoint])`.
+Other providers: reserve with `check()` before the call and settle with `track()` after it (or
+`release()` if you do not make the call), or write an `Endpoint` adapter and use
+`guard.wrap(client, [endpoint])`:
+
+```ts
+const { model, reservation } = await guard.check({ model: "my-model", inputTokens: 1200, maxOutputTokens: 500 });
+try {
+  const res = await callMyProvider(model);
+  await guard.track({ provider: "my-provider", model, usage: res.usage, reservation });
+} catch (err) {
+  await guard.release(reservation);
+  throw err;
+}
+```
 
 ## Pricing
 
@@ -215,11 +231,11 @@ llm-cost-guard report <store.json> [--since <iso>] [--until <iso>] [--top <n>] [
 
 - `new CostGuard(options)` / `createCostGuard(options)`
 - `guard.wrapOpenAI(client, ctx?)`, `guard.wrapAnthropic(client, ctx?)`, `guard.wrapGemini(client, ctx?)`, `guard.wrap(client, endpoints, ctx?)`
-- `guard.run(ctx, fn)`, `guard.check(req)`, `guard.track(req)`, `guard.cost(model, usage)`, `guard.estimate(model, inputTokens, maxOutputTokens)`
+- `guard.run(ctx, fn)`, `guard.check(req)`, `guard.track(req)`, `guard.release(reservation)`, `guard.cost(model, usage)`, `guard.estimate(model, inputTokens, maxOutputTokens)`
 - `guard.report(filter?)`, `guard.status(ctx?)`, `guard.setPricing(models, meta?)`, `guard.getBudgets()`
 - `setPricing`, `loadPricingFile`, `validatePricingTable`, `costFromUsage`, `estimateTokens`, `bundledPricing`
 - `MemoryStore`, `FileStore`, `readFileStore`, `RedisStore`
-- `buildReport`, `formatReport`
+- `buildReport`, `formatReport`, `sanitizeForTerminal`, `terminalSafeJson`
 - Errors: `BudgetExceededError`, `PricingError`
 
 ## Data handling and security
@@ -230,6 +246,8 @@ llm-cost-guard report <store.json> [--since <iso>] [--until <iso>] [--top <n>] [
   They do **not** contain prompts or completions. Avoid putting personal data in ids or tags, or
   use pseudonymous ids.
 - `FileStore` writes with file mode `0600`. Protect the Redis instance you use.
+- The report table and the CLI escape control characters, C1 codes and bidi overrides in ids
+  read from records, so a malicious user id cannot inject terminal escape sequences.
 
 ## Limitations
 
@@ -237,9 +255,10 @@ llm-cost-guard report <store.json> [--since <iso>] [--until <iso>] [--top <n>] [
   files are not counted, and output is assumed to be the max-tokens setting. Blocking is therefore
   conservative for output and approximate for input. For exact input counts, call your provider's
   token-counting endpoint and pass `inputTokens` to `guard.check()`.
-- **Concurrent calls can overshoot a budget**: checks read the counter before the call and add the
-  real cost after it, so parallel requests that each fit can together exceed the limit.
-  Reservation-based enforcement is on the roadmap.
+- Reservations hold the *estimate*. A call whose actual cost is higher than its estimate (for
+  example, input underestimated by the text heuristic) can still push a window past its limit;
+  later calls are then blocked. A `check()` reservation that is never tracked or released stays
+  counted until its window ends.
 - Anthropic `messages.stream()` returns synchronously, so it cannot be blocked before the call; its
   cost is still recorded. Use `messages.create({ stream: true })` or `guard.check()` first.
 - Wrapped methods return plain promises: SDK helpers on the returned promise such as
@@ -256,8 +275,6 @@ llm-cost-guard report <store.json> [--since <iso>] [--until <iso>] [--top <n>] [
 
 ## Roadmap
 
-- Reservations (hold the estimate atomically before the call, settle after) for strict
-  enforcement under concurrency.
 - Exact input-token counting hooks (provider token-count endpoints).
 - More providers (Mistral, Bedrock, Vertex, OpenAI-compatible servers) and the Vercel AI SDK.
 - Rolling windows and per-tenant budget overrides.

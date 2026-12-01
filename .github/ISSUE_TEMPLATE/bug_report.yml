@@ -1,0 +1,34 @@
+name: Bug report
+description: Wrong cost, a budget not enforced, a wrapper breaking an SDK call, or a crash
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Include the SDK method you called and a minimal reproduction (remove API keys and personal data).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: usage
+    attributes:
+      label: Usage object from the provider response (if cost-related)
+      render: json
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: "llm-cost-guard 0.1.0, openai 6.x, Node 22.4"
+    validations:
+      required: true
+  - type: dropdown
+    id: store
+    attributes:
+      label: Store
+      options: [MemoryStore, FileStore, RedisStore, custom]
