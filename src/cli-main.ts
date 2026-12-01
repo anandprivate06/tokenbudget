@@ -1,4 +1,4 @@
-import { buildReport, formatReport } from "./report.js";
+import { buildReport, formatReport, terminalSafeJson } from "./report.js";
 import type { FileStoreData } from "./stores/file.js";
 import { filterRecords } from "./stores/memory.js";
 
@@ -84,6 +84,6 @@ export async function runCli(argv: string[], io: CliIO, version = "0.0.0"): Prom
     ...(until ? { until } : {}),
   });
   const report = buildReport(records);
-  io.stdout(json ? `${JSON.stringify(report, null, 2)}\n` : formatReport(report, top));
+  io.stdout(json ? `${terminalSafeJson(report)}\n` : formatReport(report, top));
   return 0;
 }

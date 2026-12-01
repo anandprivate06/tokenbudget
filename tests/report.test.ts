@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { type CliIO, runCli } from "../src/cli-main.js";
-import { buildReport, type CostRecord, FileStore, formatReport } from "../src/index.js";
+import {
+  buildReport,
+  type CostRecord,
+  FileStore,
+  formatReport,
+  sanitizeForTerminal,
+} from "../src/index.js";
 import { FakeAnthropic, FakeOpenAI } from "./fixtures/fakes.js";
 import { makeGuard } from "./helpers.js";
 
@@ -155,5 +161,52 @@ describe.skipIf(!existsSync(built))("built CLI binary", () => {
     const out = execFileSync(process.execPath, [built, "report", path, "--json"]).toString();
     expect(JSON.parse(out).calls).toBe(4);
     expect(spawnSync(process.execPath, [built, "nope"]).status).toBe(1);
+  });
+});
+
+describe("terminal safety", () => {
+  const hostile = {
+    timestamp: "2026-12-01T00:00:00Z",
+    provider: "openai\u009b31m",
+    model: "m\u007f",
+    userId: "evil\u001b[2J\u001b]0;pwned\u0007",
+    feature: "rtl\u202egnp.exe",
+    inputTokens: 1,
+    outputTokens: 1,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    cost: 0.5,
+    currency: "USD",
+    priced: true,
+    estimated: false,
+    stream: false,
+  } as CostRecord;
+
+  it("escapes control, C1 and bidi characters in table output", () => {
+    const text = formatReport(buildReport([hostile]));
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: asserting their absence
+    expect(text).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/);
+    expect(text).toContain("evil\\x1b[2J\\x1b]0;pwned\\x07");
+    expect(text).toContain("rtl\\u202egnp.exe");
+    expect(text).toContain("openai\\x9b31m");
+    expect(text).toContain("m\\x7f");
+  });
+
+  it("escapes them in CLI --json output while keeping valid JSON", async () => {
+    const content = JSON.stringify({ version: 1, counters: {}, records: [hostile] });
+    const t = io({ "s.json": content });
+    expect(await runCli(["report", "s.json", "--json"], t.cli)).toBe(0);
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: asserting their absence
+    expect(t.out()).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/);
+    const parsed = JSON.parse(t.out()) as {
+      byUser: { key: string }[];
+      byFeature: { key: string }[];
+    };
+    expect(parsed.byUser[0]?.key).toBe(hostile.userId); // data is preserved
+    expect(parsed.byFeature[0]?.key).toBe(hostile.feature);
+  });
+
+  it("sanitizeForTerminal leaves normal text alone", () => {
+    expect(sanitizeForTerminal("user_42 ñ 名前")).toBe("user_42 ñ 名前");
   });
 });

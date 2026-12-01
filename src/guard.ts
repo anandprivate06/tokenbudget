@@ -77,6 +77,12 @@ export interface CostGuardOptions {
   defaultMaxOutputTokens?: number;
   /** Ask OpenAI chat streams for usage (`stream_options.include_usage`). Default `true`. */
   injectStreamUsage?: boolean;
+  /**
+   * What to do with a model that has no price while a `block` or `downgrade` budget applies:
+   * `block` (default) refuses the call (fail closed; a downgrade to a priced model is tried
+   * first), `allow` sends it with an estimated cost of 0.
+   */
+  unpricedModel?: "block" | "allow";
   /** Clock, for tests. */
   now?: () => Date;
   onCost?: (record: CostRecord) => void | Promise<void>;
@@ -101,11 +107,40 @@ export interface CheckRequest {
   context?: CallContext;
 }
 
+export interface ReservationEntry {
+  budgetId: string;
+  key: string;
+  ttl: number;
+  amount: number;
+}
+
+/**
+ * Estimated cost held in budget counters between `check()` and `track()` / `release()`, so that
+ * concurrent calls cannot all pass a check against the same remaining allowance.
+ */
+export class Reservation {
+  private settled = false;
+  constructor(readonly entries: readonly ReservationEntry[]) {}
+
+  /** @internal Marks the reservation as used; returns false if it already was. */
+  settle(): boolean {
+    if (this.settled) return false;
+    this.settled = true;
+    return true;
+  }
+
+  get isSettled(): boolean {
+    return this.settled;
+  }
+}
+
 export interface CheckResult {
   /** Model to use (differs from the requested one after a downgrade). */
   model: string;
   estimatedCost: number;
   downgradedFrom?: string;
+  /** Pass to `track()` after the call, or to `release()` if you do not make it. */
+  reservation: Reservation;
 }
 
 export interface TrackRequest {
@@ -116,6 +151,8 @@ export interface TrackRequest {
   requestedModel?: string;
   estimated?: boolean;
   stream?: boolean;
+  /** The reservation from `check()`; its held estimate is replaced by the actual cost. */
+  reservation?: Reservation;
 }
 
 export interface BudgetStatus {
@@ -267,12 +304,20 @@ export class CostGuard {
       if (ep.prepare)
         p = ep.prepare(p, { injectStreamUsage: this.opts.injectStreamUsage !== false });
       const stream = ep.isStream(p);
-      const res = await orig.call(self, p, ...rest);
+      let res: unknown;
+      try {
+        res = await orig.call(self, p, ...rest);
+      } catch (err) {
+        // The request failed: give the reserved estimate back to the budgets.
+        await this.release(plan.reservation).catch((e: unknown) => this.opts.onError?.(e));
+        throw err;
+      }
       const meta = {
         provider: ep.provider,
         model: plan.model,
         context,
         stream,
+        reservation: plan.reservation,
         ...(plan.downgradedFrom ? { requestedModel: plan.downgradedFrom } : {}),
       };
       if (stream && isRecord(res)) {
@@ -406,9 +451,11 @@ export class CostGuard {
   }
 
   /**
-   * Checks budgets for a request you are about to send, applying `downgrade` and `warn` budgets.
+   * Checks budgets for a request you are about to send, applying `downgrade` and `warn` budgets,
+   * and reserves the estimated cost in every windowed budget. Pass the returned `reservation` to
+   * `track()` after the call (it settles the difference), or to `release()` if the call fails.
    * @throws {BudgetExceededError} when a `block` budget (or a `downgrade` budget with no cheaper
-   * model left) would be exceeded.
+   * model left) would be exceeded, or the model is unpriced while such a budget applies.
    */
   check(req: CheckRequest): Promise<CheckResult> {
     return this.plan({
@@ -419,6 +466,54 @@ export class CostGuard {
       maxOutputTokens: req.maxOutputTokens ?? this.defaultMaxOutputTokens,
       context: this.currentContext(req.context),
     });
+  }
+
+  /** Returns a reservation's held amounts to their budgets (e.g. when the call failed). Idempotent. */
+  async release(reservation: Reservation): Promise<void> {
+    if (!reservation.settle()) return;
+    await this.rollback(reservation.entries);
+  }
+
+  private async rollback(entries: readonly ReservationEntry[]): Promise<void> {
+    for (const e of entries) {
+      if (e.amount !== 0) await this.store.increment(e.key, -e.amount, e.ttl);
+    }
+  }
+
+  private blocked(
+    b: ResolvedBudget,
+    spent: number,
+    est: number,
+    model: string,
+    ctx: CallContext,
+    reason: "limit" | "unpriced_model",
+  ): BudgetExceededError {
+    const error = new BudgetExceededError({
+      budgetId: b.id,
+      scope: b.scope,
+      window: b.window,
+      limit: b.limit,
+      spent,
+      estimatedCost: est,
+      currency: this.currency,
+      model,
+      reason,
+      ...(ctx.userId !== undefined ? { userId: ctx.userId } : {}),
+      ...(ctx.feature !== undefined ? { feature: ctx.feature } : {}),
+    });
+    this.emit(this.opts.onBlocked, { error, context: ctx });
+    return error;
+  }
+
+  /** Next model to try for a `downgrade` budget, if one is configured and not tried yet. */
+  private downgradeTarget(
+    b: ResolvedBudget,
+    model: string,
+    tried: Set<string>,
+  ): string | undefined {
+    if (b.action !== "downgrade") return undefined;
+    const target = b.downgradeTo ?? this.downgrades[model];
+    return target && !tried.has(target) ? target : undefined;
   }
 
   private async plan(req: {
@@ -432,63 +527,71 @@ export class CostGuard {
     const ctx = req.context;
     const inputTokens = req.inputTokens ?? estimateTokens(req.inputText);
     const now = this.now();
-    const applicable: { b: ResolvedBudget; subject: string; spent: number }[] = [];
+    const applicable: { b: ResolvedBudget; k: { key: string; ttl: number } | undefined }[] = [];
     for (const b of this.budgets) {
       const subject = this.applies(b, ctx);
-      if (subject === undefined) continue;
-      const k = this.counterKey(b, subject, now);
-      applicable.push({ b, subject, spent: k ? await this.store.get(k.key) : 0 });
+      if (subject !== undefined) applicable.push({ b, k: this.counterKey(b, subject, now) });
     }
+    const enforcing = applicable.filter((a) => a.b.action !== "warn");
+    const failClosed = (this.opts.unpricedModel ?? "block") === "block";
 
     let model = req.model;
     const tried = new Set([model]);
     for (;;) {
-      const est = this.estimate(model, inputTokens, req.maxOutputTokens).cost;
-      const over = applicable.filter((a) => a.spent + est > a.b.limit);
-      if (over.length === 0) return this.planResult(model, est, req.model);
+      const { cost: est, priced } = this.estimate(model, inputTokens, req.maxOutputTokens);
 
-      // 1. Try a cheaper model.
-      let switched = false;
-      for (const a of over) {
-        if (a.b.action !== "downgrade") continue;
-        const target = a.b.downgradeTo ?? this.downgrades[model];
-        if (target && !tried.has(target)) {
-          this.emit(this.opts.onDowngrade, { from: model, to: target, budget: a.b, context: ctx });
-          tried.add(target);
-          model = target;
-          switched = true;
-          break;
+      // Fail closed: without a price, enforcing budgets cannot be checked.
+      if (!priced && failClosed && enforcing.length > 0) {
+        const switchTo = this.pickDowngrade(enforcing, model, tried, ctx);
+        if (switchTo) {
+          model = switchTo;
+          continue;
+        }
+        const first = enforcing[0] as (typeof enforcing)[number];
+        const spent = first.k ? await this.store.get(first.k.key) : 0;
+        throw this.blocked(first.b, spent, est, model, ctx, "unpriced_model");
+      }
+
+      // Reserve the estimate atomically in every windowed budget, then compare the new totals.
+      // Concurrent calls each see the reservations of the others, so they cannot all pass.
+      const entries: ReservationEntry[] = [];
+      const over: { b: ResolvedBudget; spent: number }[] = [];
+      for (const a of applicable) {
+        if (a.k) {
+          const amount = Math.max(est, 0);
+          const total =
+            amount > 0
+              ? await this.store.increment(a.k.key, amount, a.k.ttl)
+              : await this.store.get(a.k.key);
+          entries.push({ budgetId: a.b.id, key: a.k.key, ttl: a.k.ttl, amount });
+          if (total > a.b.limit) over.push({ b: a.b, spent: total - amount });
+        } else if (est > a.b.limit) {
+          over.push({ b: a.b, spent: 0 });
         }
       }
-      if (switched) continue;
 
-      // 2. Block.
-      const blocking = over.find((a) => a.b.action === "block" || a.b.action === "downgrade");
-      if (blocking) {
-        const error = new BudgetExceededError({
-          budgetId: blocking.b.id,
-          scope: blocking.b.scope,
-          window: blocking.b.window,
-          limit: blocking.b.limit,
-          spent: blocking.spent,
-          estimatedCost: est,
-          currency: this.currency,
-          model,
-          ...(ctx.userId !== undefined ? { userId: ctx.userId } : {}),
-          ...(ctx.feature !== undefined ? { feature: ctx.feature } : {}),
-        });
-        this.emit(this.opts.onBlocked, { error, context: ctx });
-        throw error;
+      const hard = over.filter((o) => o.b.action !== "warn");
+      if (hard.length > 0) {
+        await this.rollback(entries);
+        // 1. Try a cheaper model.
+        const switchTo = this.pickDowngrade(hard, model, tried, ctx);
+        if (switchTo) {
+          model = switchTo;
+          continue;
+        }
+        // 2. Block.
+        const first = hard[0] as (typeof hard)[number];
+        throw this.blocked(first.b, first.spent, est, model, ctx, "limit");
       }
 
-      // 3. Only warnings left.
-      for (const a of over) {
+      // 3. Only warnings (if any): the reservation is kept and the call goes ahead.
+      for (const o of over) {
         this.emit(this.opts.onBudgetWarning, {
-          budget: a.b,
+          budget: o.b,
           phase: "pre",
-          spent: a.spent,
-          limit: a.b.limit,
-          fraction: a.b.limit > 0 ? (a.spent + est) / a.b.limit : Number.POSITIVE_INFINITY,
+          spent: o.spent,
+          limit: o.b.limit,
+          fraction: o.b.limit > 0 ? (o.spent + est) / o.b.limit : Number.POSITIVE_INFINITY,
           exceeded: true,
           estimatedCost: est,
           model,
@@ -496,14 +599,28 @@ export class CostGuard {
           currency: this.currency,
         });
       }
-      return this.planResult(model, est, req.model);
+      const reservation = new Reservation(entries);
+      return model === req.model
+        ? { model, estimatedCost: est, reservation }
+        : { model, estimatedCost: est, downgradedFrom: req.model, reservation };
     }
   }
 
-  private planResult(model: string, estimatedCost: number, requested: string): CheckResult {
-    return model === requested
-      ? { model, estimatedCost }
-      : { model, estimatedCost, downgradedFrom: requested };
+  private pickDowngrade(
+    candidates: { b: ResolvedBudget }[],
+    model: string,
+    tried: Set<string>,
+    ctx: CallContext,
+  ): string | undefined {
+    for (const c of candidates) {
+      const target = this.downgradeTarget(c.b, model, tried);
+      if (target) {
+        this.emit(this.opts.onDowngrade, { from: model, to: target, budget: c.b, context: ctx });
+        tried.add(target);
+        return target;
+      }
+    }
+    return undefined;
   }
 
   /** Current spend and remaining allowance for every budget that applies to `context`. */
@@ -534,6 +651,10 @@ export class CostGuard {
    */
   async track(req: TrackRequest): Promise<CostRecord> {
     const ctx = this.currentContext(req.context);
+    const reservation = req.reservation;
+    if (reservation && !reservation.settle()) {
+      throw new Error("This reservation was already settled or released");
+    }
     const price = this.priceFor(req.model);
     if (!price) this.emit(this.opts.onUnpricedModel, { provider: req.provider, model: req.model });
     const { cost, priced } = costFromUsage(price, req.usage, this.currency);
@@ -564,9 +685,18 @@ export class CostGuard {
       const subject = this.applies(b, ctx);
       if (subject === undefined) continue;
       const k = this.counterKey(b, subject, now);
+      const held = reservation?.entries.find((e) => e.budgetId === b.id);
       let total: number;
       let prev: number;
-      if (k) {
+      if (held) {
+        // Settle the reservation made before the call: add the difference to the same window.
+        const delta = cost - held.amount;
+        total =
+          delta !== 0
+            ? await this.store.increment(held.key, delta, held.ttl)
+            : await this.store.get(held.key);
+        prev = total - cost;
+      } else if (k) {
         if (cost === 0) continue;
         total = await this.store.increment(k.key, cost, k.ttl);
         prev = total - cost;

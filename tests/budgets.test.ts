@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { BudgetExceededError, type BudgetWarningEvent } from "../src/index.js";
+import {
+  BudgetExceededError,
+  type BudgetWarningEvent,
+  type CostStore,
+  MemoryStore,
+} from "../src/index.js";
 import { FakeAnthropic, FakeOpenAI } from "./fixtures/fakes.js";
 import { makeGuard, recordAt, userMessage } from "./helpers.js";
 
@@ -119,9 +124,10 @@ describe("block", () => {
     await expect(call(guard.wrapOpenAI(new FakeOpenAI()))).resolves.toBeDefined();
   });
 
-  it("still blocks unpriced models once spend is over the limit", async () => {
+  it("with unpricedModel: allow, unpriced models pass until spend is over the limit", async () => {
     const { guard } = makeGuard({
       budgets: [{ scope: "global", window: "day", limit: 0.001, action: "block" }],
+      unpricedModel: "allow",
     });
     const client = guard.wrapOpenAI(new FakeOpenAI());
     await call(client, { model: "mystery" }); // unpriced: estimate 0, cost 0
@@ -362,5 +368,152 @@ describe("hooks and errors", () => {
     });
     expect(rec.cost).toBeCloseTo(0.002, 12);
     expect((await guard.report()).byProvider[0]).toMatchObject({ key: "mistral", calls: 1 });
+  });
+});
+
+describe("unpriced models (fail closed)", () => {
+  it("blocks an unpriced model by default while a block budget applies", async () => {
+    const onBlocked = vi.fn();
+    const { guard } = makeGuard({
+      budgets: [{ scope: "user", window: "day", limit: 100, action: "block" }],
+      onBlocked,
+    });
+    const raw = new FakeOpenAI();
+    const client = guard.wrapOpenAI(raw, { userId: "u" });
+    const err = await call(client, { model: "mystery" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BudgetExceededError);
+    expect(err).toMatchObject({
+      reason: "unpriced_model",
+      model: "mystery",
+      budgetId: "user:*:day",
+    });
+    expect((err as Error).message).toMatch(/No price is configured/);
+    expect(raw.calls).toHaveLength(0);
+    expect(onBlocked).toHaveBeenCalledTimes(1);
+  });
+
+  it("downgrades an unpriced model to a priced one when a downgrade budget applies", async () => {
+    const { guard } = makeGuard({
+      budgets: [{ scope: "global", window: "day", limit: 100, action: "downgrade" }],
+      downgrades: { mystery: "fake-gpt-mini" },
+    });
+    const raw = new FakeOpenAI();
+    await call(guard.wrapOpenAI(raw), { model: "mystery" });
+    expect(raw.calls[0]?.params.model).toBe("fake-gpt-mini");
+  });
+
+  it("allows unpriced models when no enforcing budget applies", async () => {
+    const warnOnly = makeGuard({
+      budgets: [{ scope: "global", window: "day", limit: 1, action: "warn" }],
+    });
+    await expect(
+      call(warnOnly.guard.wrapOpenAI(new FakeOpenAI()), { model: "mystery" }),
+    ).resolves.toBeDefined();
+    const otherUser = makeGuard({
+      budgets: [{ scope: "user", match: "vip", window: "day", limit: 1, action: "block" }],
+    });
+    await expect(
+      call(otherUser.guard.wrapOpenAI(new FakeOpenAI(), { userId: "someone" }), {
+        model: "mystery",
+      }),
+    ).resolves.toBeDefined();
+  });
+});
+
+describe("reservations (concurrency)", () => {
+  // With max_tokens 1000 the estimate (1 + 2000 output * 2) / 1M = 0.002001 is above the actual
+  // cost of 0.0017, so reservations keep the window strictly within the limit.
+  it("parallel calls under one budget never exceed the limit", async () => {
+    const limit = 0.01;
+    const inner = new MemoryStore();
+    // A store with random latency, so checks of parallel calls interleave.
+    const jitter = () => new Promise((r) => setTimeout(r, Math.random() * 3));
+    const store: CostStore = {
+      increment: async (k, a, t) => {
+        await jitter();
+        return inner.increment(k, a, t);
+      },
+      get: async (k) => {
+        await jitter();
+        return inner.get(k);
+      },
+      addRecord: (r) => inner.addRecord(r),
+      listRecords: (f) => inner.listRecords(f),
+    };
+    const { guard } = makeGuard({
+      store,
+      budgets: [{ id: "g", scope: "global", window: "day", limit, action: "block" }],
+    });
+    const raw = new FakeOpenAI();
+    const client = guard.wrapOpenAI(raw);
+    const results = await Promise.allSettled(
+      Array.from({ length: 20 }, () => call(client, { max_tokens: 1000 })),
+    );
+    const ok = results.filter((r) => r.status === "fulfilled").length;
+    const blocked = results.filter(
+      (r) => r.status === "rejected" && r.reason instanceof BudgetExceededError,
+    ).length;
+    expect(ok + blocked).toBe(20);
+    expect(ok).toBe(4); // floor(0.01 / 0.002001)
+    expect(raw.calls).toHaveLength(ok);
+    const [status] = await guard.status();
+    expect(status?.spent).toBeCloseTo(ok * 0.0017, 9);
+    expect(status?.spent).toBeLessThanOrEqual(limit);
+    expect((await guard.report()).total).toBeLessThanOrEqual(limit);
+  });
+
+  it("releases the reservation when the provider call fails", async () => {
+    const { guard } = makeGuard({
+      budgets: [{ scope: "global", window: "day", limit: 1, action: "block" }],
+    });
+    const raw = new FakeOpenAI();
+    raw.failNext = true;
+    await expect(call(guard.wrapOpenAI(raw))).rejects.toThrow("500");
+    const [status] = await guard.status();
+    expect(status?.spent).toBeCloseTo(0, 12);
+  });
+
+  it("rolls back reservations of a blocked call", async () => {
+    const { guard } = makeGuard({
+      budgets: [
+        { id: "wide", scope: "global", window: "day", limit: 1, action: "warn" },
+        { id: "tight", scope: "global", window: "request", limit: 0.0001, action: "block" },
+      ],
+    });
+    await expect(call(guard.wrapOpenAI(new FakeOpenAI()))).rejects.toBeInstanceOf(
+      BudgetExceededError,
+    );
+    const s = await guard.status();
+    expect(s.find((x) => x.budget.id === "wide")?.spent).toBeCloseTo(0, 12);
+  });
+
+  it("check() reserves, track() settles to the actual cost, release() returns it", async () => {
+    const { guard } = makeGuard({
+      budgets: [{ scope: "global", window: "day", limit: 1, action: "block" }],
+    });
+    const spent = async () => (await guard.status())[0]?.spent ?? Number.NaN;
+    const a = await guard.check({ model: "fake-gpt", inputTokens: 1000, maxOutputTokens: 1000 });
+    expect(await spent()).toBeCloseTo(0.003, 12); // 1000 * 1 + 1000 * 2
+    await guard.track({
+      provider: "openai",
+      model: "fake-gpt",
+      usage: { inputTokens: 1000, outputTokens: 10 },
+      reservation: a.reservation,
+    });
+    expect(await spent()).toBeCloseTo(0.00102, 12);
+    await expect(
+      guard.track({
+        provider: "openai",
+        model: "fake-gpt",
+        usage: { inputTokens: 1, outputTokens: 1 },
+        reservation: a.reservation,
+      }),
+    ).rejects.toThrow(/already settled/);
+
+    const b = await guard.check({ model: "fake-gpt", inputTokens: 1000, maxOutputTokens: 1000 });
+    await guard.release(b.reservation);
+    await guard.release(b.reservation); // idempotent
+    expect(await spent()).toBeCloseTo(0.00102, 12);
+    expect(b.reservation.isSettled).toBe(true);
   });
 });

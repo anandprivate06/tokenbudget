@@ -11,6 +11,8 @@ export interface BudgetExceededDetails {
   estimatedCost: number;
   currency: string;
   model: string;
+  /** `limit`: the budget would be exceeded. `unpriced_model`: the model has no price (fail closed). */
+  reason?: "limit" | "unpriced_model";
   userId?: string;
   feature?: string;
 }
@@ -27,6 +29,7 @@ export class BudgetExceededError extends Error implements BudgetExceededDetails 
   readonly estimatedCost: number;
   readonly currency: string;
   readonly model: string;
+  readonly reason: "limit" | "unpriced_model";
   readonly userId?: string;
   readonly feature?: string;
 
@@ -37,9 +40,13 @@ export class BudgetExceededError extends Error implements BudgetExceededDetails 
         : d.scope === "feature"
           ? ` for feature ${d.feature}`
           : "";
+    const reason = d.reason ?? "limit";
     super(
-      `Budget "${d.budgetId}"${who} would be exceeded: spent ${d.spent.toFixed(6)} + estimated ${d.estimatedCost.toFixed(6)} > limit ${d.limit} ${d.currency} (${d.window})`,
+      reason === "unpriced_model"
+        ? `No price is configured for model "${d.model}", so budget "${d.budgetId}"${who} cannot be enforced; the call was blocked. Add a price with setPricing() or set unpricedModel: "allow".`
+        : `Budget "${d.budgetId}"${who} would be exceeded: spent ${d.spent.toFixed(6)} + estimated ${d.estimatedCost.toFixed(6)} > limit ${d.limit} ${d.currency} (${d.window})`,
     );
+    this.reason = reason;
     this.budgetId = d.budgetId;
     this.scope = d.scope;
     this.window = d.window;

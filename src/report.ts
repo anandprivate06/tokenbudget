@@ -83,6 +83,35 @@ export function buildReport(records: CostRecord[], defaultCurrency = "USD"): Cos
   return report;
 }
 
+// C0 controls, DEL, C1 controls (incl. the 0x9b CSI introducer) and Unicode bidi overrides.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/**
+ * Makes untrusted text (user ids, feature names, model ids from a store file) safe to print to a
+ * terminal: control and bidi-override characters become visible `\xNN` / `\uNNNN` escapes, so
+ * they cannot inject ANSI escape sequences or reorder the output.
+ */
+export function sanitizeForTerminal(text: string): string {
+  return text.replace(UNSAFE_CHARS, (c) => {
+    const code = c.charCodeAt(0);
+    return code <= 0xff
+      ? `\\x${code.toString(16).padStart(2, "0")}`
+      : `\\u${code.toString(16).padStart(4, "0")}`;
+  });
+}
+
+// JSON.stringify already escapes C0 controls; it leaves DEL, C1 and bidi characters raw.
+const UNSAFE_IN_JSON = /[\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/** JSON.stringify that also escapes DEL, C1 and bidi characters (which JSON allows raw). */
+export function terminalSafeJson(value: unknown, indent = 2): string {
+  return JSON.stringify(value, null, indent).replace(
+    UNSAFE_IN_JSON,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
 function money(n: number): string {
   return n.toFixed(6);
 }
@@ -91,7 +120,7 @@ function table(title: string, rows: ReportRow[], top: number): string {
   const shown = rows.slice(0, top);
   const header = ["", "cost", "calls", "input tok", "output tok", "cache read", "cache write"];
   const body = shown.map((r) => [
-    r.key,
+    sanitizeForTerminal(r.key),
     money(r.cost),
     String(r.calls),
     String(r.inputTokens),
@@ -115,8 +144,10 @@ function table(title: string, rows: ReportRow[], top: number): string {
 /** Renders a report as plain-text tables. */
 export function formatReport(report: CostReport, top = 20): string {
   const lines = [
-    `Total: ${money(report.total)} ${report.currency} over ${report.calls} call(s)`,
-    report.from ? `Period: ${report.from} .. ${report.to}` : "Period: (no records)",
+    `Total: ${money(report.total)} ${sanitizeForTerminal(report.currency)} over ${report.calls} call(s)`,
+    report.from
+      ? `Period: ${sanitizeForTerminal(report.from)} .. ${sanitizeForTerminal(report.to ?? "")}`
+      : "Period: (no records)",
   ];
   if (report.unpricedCalls)
     lines.push(`Unpriced calls (cost counted as 0): ${report.unpricedCalls}`);

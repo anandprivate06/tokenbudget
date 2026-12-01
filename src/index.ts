@@ -9,6 +9,8 @@ export {
   type CostGuardOptions,
   createCostGuard,
   type DowngradeEvent,
+  Reservation,
+  type ReservationEntry,
   type ResolvedBudget,
   type TrackRequest,
   type UnpricedModelEvent,
@@ -32,7 +34,14 @@ export { type AnthropicLike, anthropicUsage } from "./providers/anthropic.js";
 export { type GeminiLike, geminiUsage } from "./providers/google.js";
 export type { OpenAILike } from "./providers/openai.js";
 export type { Endpoint, StreamCollector } from "./providers/shared.js";
-export { buildReport, type CostReport, formatReport, type ReportRow } from "./report.js";
+export {
+  buildReport,
+  type CostReport,
+  formatReport,
+  type ReportRow,
+  sanitizeForTerminal,
+  terminalSafeJson,
+} from "./report.js";
 export {
   FileStore,
   type FileStoreData,
