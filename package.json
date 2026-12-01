@@ -1,0 +1,75 @@
+{
+  "name": "@anandprivate06/llm-cost-guard",
+  "version": "0.1.0",
+  "description": "Drop-in budget and cost control for OpenAI, Anthropic and Google Gemini JS SDK calls: per-user/feature/global budgets with warn, block and downgrade actions, a pricing table you control, and pluggable storage.",
+  "keywords": [
+    "llm",
+    "cost",
+    "budget",
+    "openai",
+    "anthropic",
+    "gemini",
+    "tokens",
+    "pricing",
+    "rate-limit",
+    "spend",
+    "guardrails"
+  ],
+  "license": "Apache-2.0",
+  "author": "Anand Mishra",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./pricing/*.json": "./pricing/*.json",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "llm-cost-guard": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "pricing",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "test": "vitest run",
+    "prepublishOnly": "npm run lint && npm run typecheck && npm test && npm run build"
+  },
+  "peerDependencies": {
+    "@anthropic-ai/sdk": "*",
+    "@google/genai": "*",
+    "openai": "*"
+  },
+  "peerDependenciesMeta": {
+    "@anthropic-ai/sdk": {
+      "optional": true
+    },
+    "@google/genai": {
+      "optional": true
+    },
+    "openai": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@types/node": "^20.19.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.1.12"
+  }
+}
