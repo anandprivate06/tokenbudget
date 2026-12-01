@@ -1,0 +1,31 @@
+{
+  "provider": "openai",
+  "currency": "USD",
+  "unit": "per 1M tokens",
+  "source": "https://developers.openai.com/api/docs/pricing",
+  "as_of": "2026-12-01",
+  "note": "Standard tier text-token prices. long_context applies above the '272K' prompt-token threshold stated on the source page (interpreted here as 272,000). Excludes cache-write charges listed for some newer models, data-residency uplifts and Batch/Flex/Priority tiers. Prices change: verify against the source before relying on them.",
+  "models": {
+    "gpt-6.1-sol": {
+      "input": 2,
+      "output": 10,
+      "cache_read": 0.1,
+      "long_context": { "above_input_tokens": 272000, "input": 4, "output": 15, "cache_read": 0.2 }
+    },
+    "gpt-6-luna": {
+      "input": 0.1,
+      "output": 0.5,
+      "cache_read": 0.01,
+      "long_context": {
+        "above_input_tokens": 272000,
+        "input": 0.2,
+        "output": 0.75,
+        "cache_read": 0.02
+      }
+    },
+    "gpt-5-mini": { "input": 0.25, "output": 2, "cache_read": 0.025 },
+    "gpt-5-nano": { "input": 0.05, "output": 0.4, "cache_read": 0.005 },
+    "gpt-4.1-mini": { "input": 0.4, "output": 1.6, "cache_read": 0.1 },
+    "gpt-4o-mini": { "input": 0.15, "output": 0.6, "cache_read": 0.075 }
+  }
+}
