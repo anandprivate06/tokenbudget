@@ -8,7 +8,7 @@ export interface CliIO {
   stderr: (text: string) => void;
 }
 
-export const HELP = `Usage: llm-cost-guard report <store.json> [options]
+export const HELP = `Usage: tokenbudget report <store.json> [options]
 
 Summarizes costs recorded by FileStore, by user, feature, model and provider.
 
@@ -66,7 +66,7 @@ export async function runCli(argv: string[], io: CliIO, version = "0.0.0"): Prom
       throw new Error(command ? `Unknown command "${command}"` : "Missing command");
     if (!file) throw new Error("Missing <store.json>");
   } catch (err) {
-    io.stderr(`llm-cost-guard: ${(err as Error).message}\n\n${HELP}`);
+    io.stderr(`tokenbudget: ${(err as Error).message}\n\n${HELP}`);
     return 1;
   }
 
@@ -74,9 +74,9 @@ export async function runCli(argv: string[], io: CliIO, version = "0.0.0"): Prom
   try {
     data = JSON.parse(await io.readFile(file)) as FileStoreData;
     if (data?.version !== 1 || !Array.isArray(data.records))
-      throw new Error("not an llm-cost-guard file store");
+      throw new Error("not an tokenbudget file store");
   } catch (err) {
-    io.stderr(`llm-cost-guard: cannot read ${file}: ${(err as Error).message}\n`);
+    io.stderr(`tokenbudget: cannot read ${file}: ${(err as Error).message}\n`);
     return 1;
   }
   const records = filterRecords(data.records, {

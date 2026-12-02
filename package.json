@@ -1,5 +1,5 @@
 {
-  "name": "@anandprivate06/llm-cost-guard",
+  "name": "tokenbudget",
   "version": "0.1.0",
   "description": "Drop-in budget and cost control for OpenAI, Anthropic and Google Gemini JS SDK calls: per-user/feature/global budgets with warn, block and downgrade actions, a pricing table you control, and pluggable storage.",
   "keywords": [
@@ -29,7 +29,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "llm-cost-guard": "dist/cli.js"
+    "tokenbudget": "dist/cli.js"
   },
   "files": [
     "dist",

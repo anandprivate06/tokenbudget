@@ -1,4 +1,4 @@
-# Contributing to llm-cost-guard
+# Contributing to tokenbudget
 
 Thanks for helping! Useful contributions include bug reports with a provider `usage` object,
 pricing updates with a source link, new provider adapters, and stores.

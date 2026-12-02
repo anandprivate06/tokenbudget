@@ -14,7 +14,7 @@ import {
 import { FakeOpenAI } from "./fixtures/fakes.js";
 import { makeGuard } from "./helpers.js";
 
-const dir = mkdtempSync(join(tmpdir(), "llm-cost-guard-"));
+const dir = mkdtempSync(join(tmpdir(), "tokenbudget-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function record(i: number, extra: Partial<CostRecord> = {}): CostRecord {
@@ -167,7 +167,7 @@ describe("FileStore", () => {
     expect(readFileStore(join(dir, "missing.json")).records).toEqual([]);
     const bad = join(dir, "bad.json");
     writeFileSync(bad, JSON.stringify({ hello: 1 }));
-    expect(() => readFileStore(bad)).toThrow(/not an llm-cost-guard file store/);
+    expect(() => readFileStore(bad)).toThrow(/not an tokenbudget file store/);
   });
 
   it("enforces budgets across guard restarts", async () => {
@@ -202,11 +202,11 @@ describe("RedisStore", () => {
 
   it("skips corrupt records and can disable record storage", async () => {
     const r = new FakeIORedis();
-    r.lists.set("llm-cost-guard:records", ["{oops", JSON.stringify(record(1))]);
+    r.lists.set("tokenbudget:records", ["{oops", JSON.stringify(record(1))]);
     expect(await new RedisStore({ client: r }).listRecords()).toHaveLength(1);
     const none = new RedisStore({ client: r, maxRecords: 0 });
     await none.addRecord(record(2));
-    expect(r.lists.get("llm-cost-guard:records")).toHaveLength(2);
+    expect(r.lists.get("tokenbudget:records")).toHaveLength(2);
   });
 
   it("fails fast on clients missing required commands", () => {

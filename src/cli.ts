@@ -27,7 +27,7 @@ runCli(
     process.exitCode = code;
   },
   (err: unknown) => {
-    process.stderr.write(`llm-cost-guard: ${err instanceof Error ? err.message : String(err)}\n`);
+    process.stderr.write(`tokenbudget: ${err instanceof Error ? err.message : String(err)}\n`);
     process.exitCode = 1;
   },
 );

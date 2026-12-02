@@ -10,7 +10,7 @@ export interface FileStoreOptions {
   now?: () => number;
 }
 
-/** On-disk format of the file store (read by the `llm-cost-guard report` CLI). */
+/** On-disk format of the file store (read by the `tokenbudget report` CLI). */
 export interface FileStoreData {
   version: 1;
   counters: Record<string, { value: number; expiresAt: number }>;
@@ -29,7 +29,7 @@ export function readFileStore(path: string): FileStoreData {
   }
   const data = JSON.parse(raw) as Partial<FileStoreData>;
   if (data.version !== 1 || typeof data.counters !== "object" || !Array.isArray(data.records)) {
-    throw new Error(`${path} is not an llm-cost-guard file store (version 1)`);
+    throw new Error(`${path} is not an tokenbudget file store (version 1)`);
   }
   return data as FileStoreData;
 }

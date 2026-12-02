@@ -1,4 +1,4 @@
-# llm-cost-guard
+# tokenbudget
 
 **Drop-in budget and cost control for OpenAI, Anthropic and Google Gemini API calls in Node.js.**
 
@@ -6,9 +6,9 @@ Wrap your existing SDK client, attribute calls to a user and a feature, and get 
 records, per-user / per-feature / global budgets that warn, block or downgrade to a cheaper model,
 and a cost report.
 
-> Package name: `@anandprivate06/llm-cost-guard` (the unscoped name `llm-cost-guard` is already
+> Package name: `tokenbudget` (the unscoped name `tokenbudget` is already
 > taken on npm). Availability of the scoped name is **[to verify before publishing]**. The CLI
-> command is `llm-cost-guard`.
+> command is `tokenbudget`.
 
 ## Why
 
@@ -16,7 +16,7 @@ LLM spend is easy to lose track of: one heavy user, a retry loop, or a feature t
 switched to a larger model can multiply a bill. Provider dashboards show totals after the fact;
 they do not know your users or features, and they cannot stop a call before it is sent.
 
-`llm-cost-guard` runs in your process, around the SDK calls you already make:
+`tokenbudget` runs in your process, around the SDK calls you already make:
 
 - **Track**: every call becomes a `CostRecord` (tokens, cache tokens, cost, user, feature, model).
 - **Budget**: limits per user, per feature or globally, per request / hour / day / month.
@@ -30,7 +30,7 @@ telemetry, no network calls of its own.
 ## Install
 
 ```sh
-npm install @anandprivate06/llm-cost-guard
+npm install tokenbudget
 ```
 
 Requires Node.js 20 or later. ESM only. Works with the official `openai`, `@anthropic-ai/sdk`
@@ -40,7 +40,7 @@ and `@google/genai` clients (optional peer dependencies; install the ones you us
 
 ```ts
 import OpenAI from "openai";
-import { BudgetExceededError, CostGuard, FileStore } from "@anandprivate06/llm-cost-guard";
+import { BudgetExceededError, CostGuard, FileStore } from "tokenbudget";
 
 const guard = new CostGuard({
   store: new FileStore("./llm-costs.json"), // default is in-memory
@@ -74,7 +74,7 @@ console.log(await guard.report()); // totals by user / feature / model / provide
 ```
 
 ```sh
-npx llm-cost-guard report ./llm-costs.json --since 2026-12-01
+npx tokenbudget report ./llm-costs.json --since 2026-12-01
 ```
 
 ## How it works
@@ -168,7 +168,7 @@ pricing pages on the `as_of` date.
 > them for your negotiated rates, batch tiers, regions or models that are not listed.
 
 ```ts
-import { setPricing } from "@anandprivate06/llm-cost-guard";
+import { setPricing } from "tokenbudget";
 
 // Process-wide override or addition (per 1M tokens):
 setPricing({ "my-fine-tune": { input: 3, output: 12 } }, { source: "contract 2026-11", as_of: "2026-11-15" });
@@ -224,7 +224,7 @@ const status = await guard.status({ userId: "user_123" }); // spent / remaining 
 ```
 
 ```sh
-llm-cost-guard report <store.json> [--since <iso>] [--until <iso>] [--top <n>] [--json]
+tokenbudget report <store.json> [--since <iso>] [--until <iso>] [--top <n>] [--json]
 ```
 
 ## API summary

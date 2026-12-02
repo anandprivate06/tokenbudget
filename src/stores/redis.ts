@@ -21,7 +21,7 @@ export interface RedisLike {
 export interface RedisStoreOptions {
   /** A connected client (ioredis or node-redis). This package does not import any Redis library. */
   client: RedisLike;
-  /** Key prefix. Default `llm-cost-guard:`. */
+  /** Key prefix. Default `tokenbudget:`. */
   prefix?: string;
   /** Keep at most this many records in the records list. Default 10,000. Set 0 to not store records. */
   maxRecords?: number;
@@ -49,7 +49,7 @@ export class RedisStore implements CostStore {
   private readonly range: (key: string, a: number, b: number) => Promise<string[]>;
 
   constructor(private readonly options: RedisStoreOptions) {
-    this.prefix = options.prefix ?? "llm-cost-guard:";
+    this.prefix = options.prefix ?? "tokenbudget:";
     this.maxRecords = options.maxRecords ?? 10_000;
     const c = options.client;
     this.incr = method(c, "incrbyfloat", "incrByFloat");

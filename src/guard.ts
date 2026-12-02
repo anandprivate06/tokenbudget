@@ -384,8 +384,7 @@ export class CostGuard {
         const background = (p: Promise<void>) =>
           p.catch((err: unknown) => {
             if (this.opts.onError) this.opts.onError(err);
-            else
-              process.emitWarning(`llm-cost-guard: failed to record stream cost: ${String(err)}`);
+            else process.emitWarning(`tokenbudget: failed to record stream cost: ${String(err)}`);
           });
         on.call(res, "finalMessage", (msg: unknown) => void background(finish(ep.usage(msg))));
         on.call(res, "error", () => void background(finish(undefined)));

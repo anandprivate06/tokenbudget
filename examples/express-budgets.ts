@@ -1,14 +1,14 @@
 /**
  * Example: per-user daily budgets in an Express-style handler.
  *
- *   npm install openai @anandprivate06/llm-cost-guard
+ *   npm install openai tokenbudget
  *   OPENAI_API_KEY=... npx tsx examples/express-budgets.ts
  *
  * Not type-checked in CI because it needs the `openai` SDK installed.
  */
 
-import { BudgetExceededError, CostGuard, FileStore } from "@anandprivate06/llm-cost-guard";
 import OpenAI from "openai";
+import { BudgetExceededError, CostGuard, FileStore } from "tokenbudget";
 
 const guard = new CostGuard({
   store: new FileStore("./llm-costs.json"),

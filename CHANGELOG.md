@@ -22,4 +22,4 @@ All notable changes to this project are documented here. The format follows
 - Stores: `MemoryStore`, `FileStore` (JSON, atomic writes), `RedisStore` (injected ioredis or
   node-redis client).
 - Hooks: `onCost`, `onBudgetWarning`, `onBlocked`, `onDowngrade`, `onUnpricedModel`, `onError`.
-- `report()` and `status()`; `llm-cost-guard report <file.json>` CLI with terminal-safe output.
+- `report()` and `status()`; `tokenbudget report <file.json>` CLI with terminal-safe output.

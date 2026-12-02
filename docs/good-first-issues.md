@@ -40,7 +40,7 @@ neutralize spreadsheet formulas (cells starting with `=`, `+`, `-`, `@`).
 ## 6. `status()` in the CLI
 
 **Context:** The file store also holds window counters.
-**Do:** Add `llm-cost-guard counters <file.json>` printing current, unexpired counters (sanitized
+**Do:** Add `tokenbudget counters <file.json>` printing current, unexpired counters (sanitized
 with `sanitizeForTerminal`).
 **Done when:** tested with an expired and a live counter.
 

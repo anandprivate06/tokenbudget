@@ -15,7 +15,7 @@ import {
 import { FakeAnthropic, FakeOpenAI } from "./fixtures/fakes.js";
 import { makeGuard } from "./helpers.js";
 
-const dir = mkdtempSync(join(tmpdir(), "llm-cost-guard-report-"));
+const dir = mkdtempSync(join(tmpdir(), "tokenbudget-report-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 async function populate(path: string) {
@@ -139,13 +139,13 @@ describe("CLI", () => {
     }
     const notStore = io({ "x.json": "{}" });
     expect(await runCli(["report", "x.json"], notStore.cli)).toBe(1);
-    expect(notStore.err()).toContain("not an llm-cost-guard file store");
+    expect(notStore.err()).toContain("not an tokenbudget file store");
   });
 
   it("prints help and version", async () => {
     const h = io({});
     expect(await runCli(["--help"], h.cli)).toBe(0);
-    expect(h.out()).toContain("Usage: llm-cost-guard report");
+    expect(h.out()).toContain("Usage: tokenbudget report");
     const v = io({});
     expect(await runCli(["--version"], v.cli, "9.9.9")).toBe(0);
     expect(v.out()).toBe("9.9.9\n");
