@@ -8,7 +8,7 @@ Only the latest released minor version receives security fixes while the project
 
 Please do **not** open a public issue. Use GitHub's private vulnerability reporting
 ("Report a vulnerability" on the repository's Security tab). If that is unavailable, contact the
-maintainer at `[TBD]`.
+maintainer at hello@vexlari.tech.
 
 Include a minimal reproduction, the version, and the impact. You can expect an acknowledgement
 within 7 days. Please allow a fix to ship before disclosure.
