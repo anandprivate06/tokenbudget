@@ -6,9 +6,7 @@ Wrap your existing SDK client, attribute calls to a user and a feature, and get 
 records, per-user / per-feature / global budgets that warn, block or downgrade to a cheaper model,
 and a cost report.
 
-> Package name: `tokenbudget` (the unscoped name `tokenbudget` is already
-> taken on npm). Availability of the scoped name is **[to verify before publishing]**. The CLI
-> command is `tokenbudget`.
+> Not yet published to npm; install from GitHub as shown below. The npm package name will be confirmed at the first release. The CLI command is `tokenbudget`.
 
 ## Why
 
@@ -30,7 +28,7 @@ telemetry, no network calls of its own.
 ## Install
 
 ```sh
-npm install tokenbudget
+npm install github:anandprivate06/tokenbudget   # builds on install
 ```
 
 Requires Node.js 20 or later. ESM only. Works with the official `openai`, `@anthropic-ai/sdk`

@@ -1,7 +1,7 @@
 /**
  * Example: per-user daily budgets in an Express-style handler.
  *
- *   npm install openai tokenbudget
+ *   npm install openai github:anandprivate06/tokenbudget
  *   OPENAI_API_KEY=... npx tsx examples/express-budgets.ts
  *
  * Not type-checked in CI because it needs the `openai` SDK installed.
